@@ -45,8 +45,11 @@
     <label>ID du quiz Kahoot (public)
       <input id="quizId" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
     </label>
+    <label>URL de l'API (FreeLLMAPI, tunnel Cloudflare)
+      <input id="baseUrl" type="url" placeholder="https://xxx.trycloudflare.com (vide = API Anthropic)">
+    </label>
     <div class="row">
-      <label>Clé API Anthropic <input id="apiKey" type="password" required autocomplete="off" placeholder="sk-ant-..."></label>
+      <label>Clé API <input id="apiKey" type="password" required autocomplete="off" placeholder="Clé Anthropic ou FreeLLMAPI"></label>
       <label>Modèle
         <select id="model">
           <option value="claude-haiku-5-5">Haiku 5.5 (rapide)</option>
@@ -71,7 +74,7 @@ $("f").addEventListener("submit", async (e) => {
   $("msg").textContent = "";
   const body = JSON.stringify({
     pin: $("pin").value.trim(), name: $("name").value.trim(), quizId: $("quizId").value.trim(),
-    apiKey: $("apiKey").value.trim(), model: $("model").value,
+    apiKey: $("apiKey").value.trim(), baseUrl: $("baseUrl").value.trim(), model: $("model").value,
   });
   const r = await fetch("/api/join", { method: "POST", headers: headers(), body });
   const j = await r.json();

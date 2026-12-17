@@ -33,7 +33,7 @@ async function loadQuiz(id) {
 }
 
 app.post("/api/join", async (req, res) => {
-  const { pin, name, quizId, apiKey, model } = req.body || {};
+  const { pin, name, quizId, apiKey, model, baseUrl } = req.body || {};
   if (!pin || !name || !quizId || !apiKey) {
     return res.status(400).json({ error: "pin, name, quizId et apiKey sont requis" });
   }
@@ -43,7 +43,8 @@ app.post("/api/join", async (req, res) => {
 
   try {
     const questions = await loadQuiz(quizId);
-    const anthropic = new Anthropic({ apiKey });
+    const base = (baseUrl || process.env.ANTHROPIC_BASE_URL || "").trim();
+    const anthropic = new Anthropic({ apiKey, ...(base ? { baseURL: base } : {}) });
     const client = new Kahoot();
     bot.client = client;
     let counter = 0;
