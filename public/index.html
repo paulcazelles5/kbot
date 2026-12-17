@@ -23,6 +23,7 @@
   .bot { background: var(--panel); border-radius: 10px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
   .bot header { display:flex; justify-content: space-between; align-items:center; gap:1rem; }
   .bot small { color: var(--muted); }
+  details { display:grid; gap:.8rem; color: var(--muted); } details label { margin-top:.8rem; }
   pre { margin: .75rem 0 0; max-height: 180px; overflow:auto; font: 13px/1.5 ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap; }
   #msg { color: var(--err); min-height: 1.4em; margin: 0; }
   .note { color: var(--muted); font-size: .85rem; }
@@ -42,22 +43,13 @@
       <label>PIN de la partie <input id="pin" required inputmode="numeric"></label>
       <label>Nom du bot <input id="name" required maxlength="15" placeholder="MonBot"></label>
     </div>
-    <label>ID du quiz Kahoot (public)
-      <input id="quizId" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
-    </label>
-    <label>URL de l'API (FreeLLMAPI, tunnel Cloudflare)
-      <input id="baseUrl" type="url" placeholder="https://xxx.trycloudflare.com (vide = API Anthropic)">
-    </label>
-    <div class="row">
-      <label>Clé API <input id="apiKey" type="password" required autocomplete="off" placeholder="Clé Anthropic ou FreeLLMAPI"></label>
-      <label>Modèle
-        <select id="model">
-          <option value="claude-haiku-5-5">Haiku 5.5 (rapide)</option>
-          <option value="claude-sonnet-5-5">Sonnet 5.5 (plus précis)</option>
-        </select>
-      </label>
-    </div>
-    <p class="note">La clé est envoyée à ton serveur pour la durée de la partie et n'est jamais enregistrée.</p>
+    <label>Clé API <input id="apiKey" type="password" required autocomplete="off" placeholder="Ta clé FreeLLMAPI"></label>
+    <details><summary>Options avancées</summary>
+      <label>ID du quiz (si le bot ne le trouve pas tout seul) <input id="quizId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
+      <label>URL de l'API (vide = celle du serveur) <input id="baseUrl" type="url"></label>
+      <label>Modèle <select id="model"><option value="claude-haiku-5-5">Haiku (rapide)</option><option value="claude-sonnet-5-5">Sonnet (précis)</option></select></label>
+    </details>
+    <p class="note">Le bot cherche tout seul le quiz à partir de son nom. S'il ne le trouve pas, il répond au hasard.</p>
     <p id="msg" role="alert"></p>
     <button type="submit">Lancer le bot</button>
   </form>

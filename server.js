@@ -32,17 +32,28 @@ async function loadQuiz(id) {
   return data.questions || [];
 }
 
+async function findQuizByTitle(title, count) {
+  const url = `https://create.kahoot.it/rest/kahoots/?query=${encodeURIComponent(title)}&limit=25&cursor=0&searchCluster=1&includeExtendedCounters=false&inventoryItemId=ANY`;
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const cards = ((await res.json()).entities || []).map((e) => e.card).filter(Boolean);
+  const norm = (t) => String(t || "").trim().toLowerCase();
+  const hit = cards.find((c) => norm(c.title) === norm(title) && (!count || c.number_of_questions === count))
+    || cards.find((c) => norm(c.title) === norm(title));
+  return hit ? loadQuiz(hit.uuid) : null;
+}
+
 app.post("/api/join", async (req, res) => {
   const { pin, name, quizId, apiKey, model, baseUrl } = req.body || {};
-  if (!pin || !name || !quizId || !apiKey) {
-    return res.status(400).json({ error: "pin, name, quizId et apiKey sont requis" });
+  if (!pin || !name || !apiKey) {
+    return res.status(400).json({ error: "pin, name et apiKey sont requis" });
   }
   const id = crypto.randomUUID();
   const bot = { name, pin, status: "connexion", log: [], client: null };
   bots.set(id, bot);
 
   try {
-    const questions = await loadQuiz(quizId);
+    let questions = quizId ? await loadQuiz(quizId) : null;
     const base = (baseUrl || process.env.ANTHROPIC_BASE_URL || "").trim();
     const anthropic = new Anthropic({ apiKey, ...(base ? { baseURL: base } : {}) });
     const client = new Kahoot();
@@ -50,13 +61,28 @@ app.post("/api/join", async (req, res) => {
     let counter = 0;
 
     client.on("Joined", () => { bot.status = "en jeu"; log(bot, `${name} a rejoint la partie`); });
-    client.on("QuizStart", () => { counter = 0; log(bot, "Le quiz démarre"); });
+    client.on("QuizStart", async (quiz) => {
+      counter = 0;
+      log(bot, "Le quiz démarre");
+      if (questions) return;
+      const title = quiz && quiz.name;
+      if (!title) return log(bot, "Nom du quiz inconnu : réponses au hasard");
+      try {
+        questions = await findQuizByTitle(title, quiz.questionCount);
+        log(bot, questions ? `Quiz trouvé : ${title}` : `Quiz « ${title} » introuvable (privé ?) : réponses au hasard`);
+      } catch (e) { log(bot, `Recherche du quiz échouée : ${e.message}`); }
+    });
 
     client.on("QuestionStart", async (q) => {
       const idx = typeof q.index === "number" ? q.index : counter;
       counter++;
-      const data = questions[idx];
-      if (!data || !data.choices) return log(bot, `Question ${idx + 1} : données absentes`);
+      const data = questions && questions[idx];
+      if (!data || !data.choices) {
+        const nb = (q.quizQuestionAnswers && q.quizQuestionAnswers[idx]) || 4;
+        const r = Math.floor(Math.random() * nb);
+        q.answer(r);
+        return log(bot, `Q${idx + 1} : quiz inconnu, réponse au hasard (${r})`);
+      }
       const choices = data.choices.map((c, i) => `${i}: ${c.answer}`).join("\n");
       try {
         const msg = await anthropic.messages.create({
