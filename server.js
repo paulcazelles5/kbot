@@ -1,129 +1,122 @@
-const express = require("express");
-const crypto = require("crypto");
-const path = require("path");
-const Kahoot = require("kahoot.js-updated");
-const Anthropic = require("@anthropic-ai/sdk");
+const express = require('express');
+const Kahoot = require('kahoot.js-latest');
 
-const PORT = process.env.PORT || 3000;
-const PASSWORD = process.env.APP_PASSWORD || "";
 const app = express();
 app.use(express.json());
+app.use(express.static('public'));
 
-// --- Protection simple par mot de passe (header x-password) ---
-app.use("/api", (req, res, next) => {
-  if (PASSWORD && req.get("x-password") !== PASSWORD) {
-    return res.status(401).json({ error: "Mot de passe incorrect" });
-  }
-  next();
+const sessions = new Map();
+const DEF = {
+  key: process.env.FREELLMAPI_KEY || '',
+  baseUrl: process.env.FREELLMAPI_BASE_URL || 'https://api.freellmapi.ai/v1',
+  model: process.env.FREELLMAPI_MODEL || 'glm-5.2',
+};
+
+function log(s, msg) {
+  s.log.push(new Date().toLocaleTimeString() + ' ' + msg);
+  if (s.log.length > 100) s.log.shift();
+}
+
+app.post('/api/join', (req, res) => {
+  const { pin, name, apiKey, baseUrl, model } = req.body || {};
+  if (!pin || !name) return res.status(400).json({ error: 'pin and name required' });
+  const id = Math.random().toString(36).slice(2, 10);
+  const client = new Kahoot();
+  const s = {
+    client, status: 'connecting', name, pin, question: null, log: [],
+    cfg: {
+      key: apiKey || DEF.key,
+      baseUrl: (baseUrl || DEF.baseUrl).replace(/\/$/, ''),
+      model: model || DEF.model,
+    },
+  };
+  sessions.set(id, s);
+
+  client.on('Joined', () => { s.status = 'joined'; log(s, 'Joined as ' + name); });
+  client.on('QuizStart', () => log(s, 'Quiz started'));
+  client.on('QuestionStart', (q) => {
+    s.question = { q, count: (q.quizQuestionAnswers || [])[q.questionIndex] || q.numberOfChoices || 4, type: q.type, answered: false, at: Date.now() };
+    log(s, 'Question: ' + s.question.count + ' choices (' + q.type + ')');
+  });
+  client.on('QuestionEnd', (e) => {
+    log(s, e.isCorrect ? 'Correct' : 'Wrong / no answer');
+    s.question = null;
+  });
+  client.on('QuizEnd', () => { s.status = 'ended'; log(s, 'Quiz ended'); });
+  client.on('Disconnect', (reason) => { s.status = 'disconnected'; log(s, 'Disconnected: ' + reason); });
+
+  client.join(String(pin), String(name)).catch((err) => {
+    s.status = 'error';
+    log(s, 'Join failed: ' + (err && err.description ? err.description : err));
+  });
+  res.json({ id });
 });
-app.use(express.static(path.join(__dirname, "public")));
 
-const bots = new Map(); // id -> { client, log[], status }
+app.get('/api/state/:id', (req, res) => {
+  const s = sessions.get(req.params.id);
+  if (!s) return res.status(404).json({ error: 'unknown session' });
+  const q = s.question;
+  res.json({
+    status: s.status, name: s.name, pin: s.pin, log: s.log,
+    question: q ? { count: q.count, type: q.type, answered: q.answered } : null,
+  });
+});
 
-function log(bot, msg) {
-  bot.log.push({ t: new Date().toISOString(), msg });
-  if (bot.log.length > 200) bot.log.shift();
+function submit(s, index) {
+  const q = s.question;
+  if (!q) throw new Error('No active question');
+  if (q.answered) throw new Error('Already answered');
+  q.q.answer(index);
+  q.answered = true;
+  log(s, 'Answered ' + (index + 1));
 }
 
-async function loadQuiz(id) {
-  const res = await fetch(`https://create.kahoot.it/rest/kahoots/${encodeURIComponent(id)}`);
-  if (!res.ok) throw new Error(`Quiz introuvable ou privé (HTTP ${res.status})`);
-  const data = await res.json();
-  return data.questions || [];
-}
+app.post('/api/answer/:id', (req, res) => {
+  const s = sessions.get(req.params.id);
+  if (!s) return res.status(404).json({ error: 'unknown session' });
+  try { submit(s, Number(req.body.index)); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
 
-async function findQuizByTitle(title, count) {
-  const url = `https://create.kahoot.it/rest/kahoots/?query=${encodeURIComponent(title)}&limit=25&cursor=0&searchCluster=1&includeExtendedCounters=false&inventoryItemId=ANY`;
-  const res = await fetch(url);
-  if (!res.ok) return null;
-  const cards = ((await res.json()).entities || []).map((e) => e.card).filter(Boolean);
-  const norm = (t) => String(t || "").trim().toLowerCase();
-  const hit = cards.find((c) => norm(c.title) === norm(title) && (!count || c.number_of_questions === count))
-    || cards.find((c) => norm(c.title) === norm(title));
-  return hit ? loadQuiz(hit.uuid) : null;
-}
-
-app.post("/api/join", async (req, res) => {
-  const { pin, name, quizId, apiKey, model, baseUrl } = req.body || {};
-  if (!pin || !name || !apiKey) {
-    return res.status(400).json({ error: "pin, name et apiKey sont requis" });
-  }
-  const id = crypto.randomUUID();
-  const bot = { name, pin, status: "connexion", log: [], client: null };
-  bots.set(id, bot);
-
+app.post('/api/ask/:id', async (req, res) => {
+  const s = sessions.get(req.params.id);
+  if (!s) return res.status(404).json({ error: 'unknown session' });
+  const text = String((req.body || {}).text || '').trim();
+  if (!text) return res.status(400).json({ error: 'text required' });
+  if (!s.cfg.key) return res.status(400).json({ error: 'FreeLLMAPI key missing' });
+  const count = s.question ? s.question.count : 4;
   try {
-    let questions = quizId ? await loadQuiz(quizId) : null;
-    const base = (baseUrl || process.env.ANTHROPIC_BASE_URL || "").trim();
-    const anthropic = new Anthropic({ apiKey, ...(base ? { baseURL: base } : {}) });
-    const client = new Kahoot();
-    bot.client = client;
-    let counter = 0;
-
-    client.on("Joined", () => { bot.status = "en jeu"; log(bot, `${name} a rejoint la partie`); });
-    client.on("QuizStart", async (quiz) => {
-      counter = 0;
-      log(bot, "Le quiz démarre");
-      if (questions) return;
-      const title = quiz && quiz.name;
-      if (!title) return log(bot, "Nom du quiz inconnu : réponses au hasard");
-      try {
-        questions = await findQuizByTitle(title, quiz.questionCount);
-        log(bot, questions ? `Quiz trouvé : ${title}` : `Quiz « ${title} » introuvable (privé ?) : réponses au hasard`);
-      } catch (e) { log(bot, `Recherche du quiz échouée : ${e.message}`); }
+    const r = await fetch(s.cfg.baseUrl + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.cfg.key },
+      body: JSON.stringify({
+        model: s.cfg.model,
+        temperature: 0,
+        messages: [
+          { role: 'system', content: 'You answer multiple-choice quiz questions. The choices are numbered 1 to ' + count + ' in the order given. Reply with ONLY the number of the correct choice.' },
+          { role: 'user', content: text },
+        ],
+      }),
     });
-
-    client.on("QuestionStart", async (q) => {
-      const idx = typeof q.index === "number" ? q.index : counter;
-      counter++;
-      const data = questions && questions[idx];
-      if (!data || !data.choices) {
-        const nb = (q.quizQuestionAnswers && q.quizQuestionAnswers[idx]) || 4;
-        const r = Math.floor(Math.random() * nb);
-        q.answer(r);
-        return log(bot, `Q${idx + 1} : quiz inconnu, réponse au hasard (${r})`);
-      }
-      const choices = data.choices.map((c, i) => `${i}: ${c.answer}`).join("\n");
-      try {
-        const msg = await anthropic.messages.create({
-          model: model || "claude-haiku-5-5",
-          max_tokens: 10,
-          messages: [{
-            role: "user",
-            content: `${data.question}\n${choices}\nRéponds uniquement par le numéro de la bonne réponse.`,
-          }],
-        });
-        let n = parseInt(msg.content[0].text.trim(), 10);
-        if (Number.isNaN(n) || n < 0 || n >= data.choices.length) n = 0;
-        q.answer(n);
-        log(bot, `Q${idx + 1} : réponse ${n} (${data.choices[n].answer})`);
-      } catch (e) {
-        log(bot, `Q${idx + 1} : erreur API (${e.message})`);
-      }
-    });
-
-    client.on("Disconnect", (reason) => { bot.status = "déconnecté"; log(bot, `Déconnecté : ${reason}`); });
-    client.on("Podium", () => log(bot, "Partie terminée"));
-
-    await client.join(pin, name);
-    res.json({ id });
+    const data = await r.json();
+    if (!r.ok) throw new Error((data.error && data.error.message) || 'LLM error ' + r.status);
+    const out = (data.choices[0].message.content || '').match(/\d+/);
+    const n = out ? parseInt(out[0], 10) : NaN;
+    if (!(n >= 1 && n <= count)) throw new Error('Unusable LLM reply');
+    log(s, 'LLM chose ' + n);
+    if (s.question && !s.question.answered) submit(s, n - 1);
+    res.json({ choice: n });
   } catch (e) {
-    bot.status = "erreur";
-    log(bot, e.message);
-    res.status(500).json({ error: e.message, id });
+    log(s, 'Ask failed: ' + e.message);
+    res.status(500).json({ error: e.message });
   }
 });
 
-app.get("/api/bots", (req, res) => {
-  res.json([...bots].map(([id, b]) => ({ id, name: b.name, pin: b.pin, status: b.status, log: b.log.slice(-30) })));
-});
-
-app.post("/api/stop/:id", (req, res) => {
-  const bot = bots.get(req.params.id);
-  if (!bot) return res.status(404).json({ error: "Bot inconnu" });
-  try { bot.client && bot.client.leave(); } catch {}
-  bots.delete(req.params.id);
+app.post('/api/leave/:id', (req, res) => {
+  const s = sessions.get(req.params.id);
+  if (s) { try { s.client.leave(); } catch (_) {} sessions.delete(req.params.id); }
   res.json({ ok: true });
 });
 
-app.listen(PORT, () => console.log(`kbot sur http://localhost:${PORT}`));
+const port = process.env.PORT || 3000;
+app.listen(port, () => console.log('kbot on http://localhost:' + port));

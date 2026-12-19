@@ -1,39 +1,28 @@
 # kbot
 
-Bot Kahoot piloté par Claude avec interface web. Tu choisis le nom du bot, le PIN, le quiz et la clé API.
+Bot Kahoot : rejoint une partie avec un code PIN, avec le nom de ton choix, et répond via l'API FreeLLMAPI.
 
-> À utiliser sur tes propres quiz ou avec l'accord de tous les joueurs. Les CGU de Kahoot interdisent les bots dans les parties d'autres personnes.
+## Lancer
+
+```bash
+npm install
+cp .env.example .env   # optionnel, la clé peut aussi être saisie dans l'interface
+FREELLMAPI_KEY=sk_live_xxx npm start
+```
+
+Ouvre http://localhost:3000, entre le PIN, le nom du bot et ta clé FreeLLMAPI.
 
 ## Fonctionnement
-Kahoot n'envoie pas le texte des questions aux joueurs. Le bot récupère donc les questions du quiz (public) via son ID, puis demande à Claude la bonne réponse à chaque question.
 
-## Installation
-```bash
-npm install
-cp .env.example .env   # puis modifie APP_PASSWORD
-APP_PASSWORD=ton-mot-de-passe npm start
-```
-Ouvre http://localhost:3000.
+Kahoot n'envoie pas le texte des questions aux joueurs, seulement le nombre de choix. Quand une question démarre, colle la question et les réponses dans la zone de texte : l'IA choisit un numéro et le bot répond. Les boutons 1-4 permettent de répondre à la main.
 
-## Déploiement VPS
-```bash
-git clone https://github.com/paulcazelles5/kbot && cd kbot
-npm install
-npm i -g pm2
-APP_PASSWORD=ton-mot-de-passe pm2 start server.js --name kbot
-```
-Puis mets nginx (ou Caddy) devant avec HTTPS, car la clé API transite par l'interface.
+## GitHub Pages
 
-## FreeLLMAPI
-Dans l'interface, renseigne l'URL de ton FreeLLMAPI (tunnel Cloudflare) et ta clé FreeLLMAPI. Le bot parle alors à FreeLLMAPI au format Anthropic, avec la clé envoyée en en-tête `x-api-key`. Tu peux aussi fixer l'URL par défaut avec la variable `ANTHROPIC_BASE_URL`.
+Pages héberge seulement l'interface (`public/index.html`). Le bot lui-même doit tourner sur un serveur Node (Render, Railway, ou en local). Renseigne l'URL de ce serveur dans le premier champ de l'interface. Ajoute `app.use(require('cors')())` côté serveur si tu l'appelles depuis un autre domaine.
 
-## Tunnel Cloudflare pour exposer kbot
-```bash
-# Installation (Debian/Ubuntu)
-curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o cloudflared.deb
-sudo dpkg -i cloudflared.deb
+## Config
 
-# Test rapide : URL temporaire en https
-cloudflared tunnel --url http://localhost:3000
-```
-Pour une URL permanente : `cloudflared tunnel login`, `cloudflared tunnel create kbot`, `cloudflared tunnel route dns kbot kbot.tondomaine.com`, puis `cloudflared tunnel run --url http://localhost:3000 kbot`.
+- `FREELLMAPI_BASE_URL` (défaut `https://api.freellmapi.ai/v1`)
+- `FREELLMAPI_MODEL` (défaut `glm-5.2`)
+
+Utilise-le uniquement dans des parties où c'est autorisé : Kahoot interdit les bots dans ses conditions d'utilisation.

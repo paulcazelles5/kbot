@@ -1,13 +1,12 @@
 {
   "name": "kbot",
   "version": "1.0.0",
-  "description": "Bot Kahoot piloté par Claude, avec interface web",
+  "description": "Kahoot bot: join with a PIN, custom name, answers via FreeLLMAPI",
   "main": "server.js",
   "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.40.0",
     "express": "^4.19.2",
-    "kahoot.js-updated": "^2.4.0"
-  },
-  "engines": { "node": ">=18" }
+    "kahoot.js-latest": "^2.5.0"
+  }
 }
